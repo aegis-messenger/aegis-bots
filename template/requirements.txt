@@ -1,0 +1,2 @@
+# Install the library from this repository. Pin a commit or release in production.
+aegis-bot @ git+https://github.com/aegis-messenger/aegis-bots.git

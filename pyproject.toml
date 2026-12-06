@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aegis-bot"
+version = "0.1.0"
+description = "Run an Aegis bot on your own server with a profile token"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Aegis" }]
+dependencies = ["cryptography>=41,<51"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+]
+keywords = ["aegis", "bot", "messenger", "cryptography"]
+
+[project.optional-dependencies]
+dev = ["build>=1.2"]
+
+[project.scripts]
+aegis-bot = "aegis_bot.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["aegis_bot*"]
