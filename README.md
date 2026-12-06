@@ -9,8 +9,8 @@ This repository contains:
 
 - `aegis_bot` — a small Python library and CLI.
 - [`template/`](template/) — a copyable starter project with Docker.
-- [`docs/API.md`](docs/API.md) — the public library API.
-- [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — bot profiles, tokens and events.
+- [API and protocol reference](https://aegis-messenger.github.io/aegis-bots/) — Redoc-rendered Python API, node endpoints and wire schemas.
+- [`docs/openapi.json`](docs/openapi.json) — the machine-readable OpenAPI 3.0 source.
 
 ## Quick start
 
@@ -71,8 +71,9 @@ for message in bot.updates():
 ```
 
 `bot.updates()` long-polls the node for new blocks, decrypts the bot's inbox,
-discovers bot chats, and yields [`Message`](docs/API.md#message) objects. The
-library verifies every archive event signature before handing it to your code.
+discovers bot chats, and yields
+[`Message`](https://aegis-messenger.github.io/aegis-bots/) objects. The library
+verifies every archive event signature before handing it to your code.
 
 ## Notes
 

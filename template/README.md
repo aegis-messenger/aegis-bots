@@ -2,6 +2,8 @@
 
 A minimal starter for a bot hosted on your own server.
 
+API and protocol reference: <https://aegis-messenger.github.io/aegis-bots/>.
+
 ## 1. Create the bot
 
 In Aegis open **Profile → Bots → Create bot**, choose a name and `@username`,

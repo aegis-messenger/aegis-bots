@@ -1,0 +1,847 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Aegis Bots API",
+    "version": "0.4.0",
+    "description": "Aegis bots are ordinary Aegis accounts with a `bot` profile flag. Create a bot in the\nAegis app, copy its **bot token**, and host the bot on your own server. The app and the\nbot exchange signed archive records through public Aegis nodes, so there is no central\nbot service.\n\nThis page is the single reference for the public Python library, the archive-node HTTP\nAPI and the wire protocol used by bots. The machine-readable source is\n[`openapi.json`](./openapi.json); this page is rendered from it with Redoc.\n\n## Quick start\n\n```bash\ngit clone https://github.com/aegis-messenger/aegis-bots.git\ncd aegis-bots\npython -m venv .venv\n. .venv/bin/activate\npip install -e .\nexport AEGIS_BOT_TOKEN='aegis_...'\nexport AEGIS_NODE='http://127.0.0.1:8787'\npython -m aegis_bot\n```\n\n```python\nfrom aegis_bot import AegisBot\n\nbot = AegisBot(\"aegis_...\", \"http://127.0.0.1:8787\")\nfor message in bot.updates():\n    message.reply(bot, message.text)\n```\n\n## How a bot works\n\n1. **Profile.** The app derives the bot wallet and archive key from the token, signs a\n   `profile` transaction and publishes the bot's `@username`, display name and public\n   archive key.\n2. **Chat.** A user starts a direct chat by `@username`. The client creates a two-member\n   group with `bot: true` and sends it to both members inside normal archive envelopes.\n   There is no invitation code and no MLS welcome.\n3. **Message.** Text in a bot chat is a signed `botText` archive event. The bot decrypts\n   its inbox, verifies the signature and replies with another `botText` event.\n4. **Delivery.** Bots scan recent blocks on startup and long-poll archive nodes. The bot\n   server needs no wallet funding: profile, group and bot-text records are free on the\n   test network.\n\n## Token format\n\nA token is `aegis_` followed by the URL-safe base64 encoding of the 32-byte BIP39 entropy\nof the bot's 24-word recovery phrase, without `=` padding:\n\n```text\naegis_<base64url(entropy)>\n```\n\nThe same entropy derives the wallet, archive and backup keys with HKDF-SHA256. Treat the\ntoken like a recovery phrase: anyone who has it can sign as the bot.\n\n## Python library\n\nThe complete public surface is intentionally small:\n\n| Member | Meaning |\n| --- | --- |\n| `AegisBot(token, node, timeout=20.0, lookback=2000)` | Connect a bot to a node. |\n| `bot.address` | The bot's 64-character hex account address. |\n| `bot.updates(since=None, poll=1.0, once=False)` | Yield verified `Message` objects forever. |\n| `bot.send(chat, text, target=None)` | Send text and return the new event id. |\n| `bot.reply(message, text)` | Reply to a `Message`. |\n| `bot.group(chat)` | Look up or rescan a discovered chat. |\n| `bot.refresh_groups()` | Rescan recent blocks without yielding messages. |\n\n`Message` has `chat`, `gid`, `sender`, `text`, `event`, `sent_at`, `target` and `members`\nfields. `message.reply(bot, text)` is a convenience wrapper.\n\nText is limited to 4096 UTF-8 bytes. Media, voice, stickers, reactions and calls are\ndisabled for bot chats by the Aegis client.\n\n## Security notes\n\n- Verify every archive event signature before using it. The reference library does this.\n- Keep the token in an environment variable or secret manager, never in a public repo.\n- A bot operator can read every message sent to the bot. That is the point of a bot.\n- This is a test network. Do not use it for sensitive production traffic.\n\nLinks: [GitHub repository](https://github.com/aegis-messenger/aegis-bots) ·\n[Docker template](https://github.com/aegis-messenger/aegis-bots/tree/main/template) ·\n[OpenAPI JSON](./openapi.json)",
+    "contact": {
+      "name": "Aegis Bots",
+      "url": "https://github.com/aegis-messenger/aegis-bots"
+    },
+    "license": {
+      "name": "MIT",
+      "url": "https://github.com/aegis-messenger/aegis-bots/blob/main/LICENSE"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8787",
+      "description": "Local Aegis archive node"
+    },
+    {
+      "url": "https://your-node.example",
+      "description": "Public archive node reachable by the app and the bot"
+    }
+  ],
+  "security": [],
+  "tags": [
+    {
+      "name": "Archive node",
+      "description": "HTTP and WebSocket endpoints used by the bot library."
+    },
+    {
+      "name": "Protocol reference",
+      "description": "Signed profile, group and bot-text records. These schemas are embedded in normal Aegis transactions."
+    }
+  ],
+  "paths": {
+    "/info": {
+      "get": {
+        "tags": [
+          "Archive node"
+        ],
+        "summary": "Read node status",
+        "description": "Returns the network name, block version, current height and tip. Poll this endpoint or use the WebSocket tip notices.",
+        "operationId": "getInfo",
+        "responses": {
+          "200": {
+            "description": "Current node information.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Info"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/BudgetExceeded"
+          }
+        }
+      }
+    },
+    "/headers/{start}": {
+      "get": {
+        "tags": [
+          "Archive node"
+        ],
+        "summary": "Read a page of block headers",
+        "description": "Returns up to 128 headers starting at the given 1-based height. The bot library uses headers to find new blocks cheaply.",
+        "operationId": "getHeaders",
+        "parameters": [
+          {
+            "name": "start",
+            "in": "path",
+            "required": true,
+            "description": "1-based block height.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "example": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Headers in ascending height order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Header"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/BudgetExceeded"
+          }
+        }
+      }
+    },
+    "/block/{height}": {
+      "get": {
+        "tags": [
+          "Archive node"
+        ],
+        "summary": "Read one block",
+        "description": "Returns `[header, transaction]` for a block. Empty blocks use `[\"1\",\"mine\"]` as their transaction.",
+        "operationId": "getBlock",
+        "parameters": [
+          {
+            "name": "height",
+            "in": "path",
+            "required": true,
+            "description": "1-based block height.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "example": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A block with its header and transaction.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Block"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/BudgetExceeded"
+          }
+        }
+      }
+    },
+    "/balance/{address}": {
+      "get": {
+        "tags": [
+          "Archive node"
+        ],
+        "summary": "Read a test-coin balance",
+        "description": "Returns the integer balance for a 64-character hex account address. Bots do not need a funded wallet for profile, group or text records.",
+        "operationId": "getBalance",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": "Ed25519 public key in lowercase hex.",
+            "schema": {
+              "$ref": "#/components/schemas/Hex64"
+            },
+            "example": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Balance in test-coin units.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/BudgetExceeded"
+          }
+        }
+      }
+    },
+    "/relay/{topic}": {
+      "get": {
+        "tags": [
+          "Archive node"
+        ],
+        "summary": "Read recent relayed envelopes",
+        "description": "Returns up to four recent `put` transactions for a topic that the node has not seen in the chain yet. This is an optional low-latency delivery path; bots can poll blocks instead.",
+        "operationId": "getRelay",
+        "parameters": [
+          {
+            "name": "topic",
+            "in": "path",
+            "required": true,
+            "description": "Inbox topic: `sha256(json([\"inbox\", network, account]))`.",
+            "schema": {
+              "$ref": "#/components/schemas/Hex64"
+            },
+            "example": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recent relayed transactions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Transaction"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/BudgetExceeded"
+          }
+        }
+      }
+    },
+    "/relay": {
+      "post": {
+        "tags": [
+          "Archive node"
+        ],
+        "summary": "Relay an envelope without mining",
+        "description": "Accepts a signed `put` transaction and keeps it for up to two minutes. The transaction is not mined by this call. Use `/submit` when the bot should include the record in a block immediately.",
+        "operationId": "postRelay",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Transaction"
+              },
+              "examples": {
+                "put": {
+                  "summary": "Signed archive envelope",
+                  "value": [
+                    "aegis-lab-1",
+                    "put",
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                    "WyJlY2hvX2JvdCIsIkVjaG8gYm90Iix0cnVlLCJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiXQ=",
+                    "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Transaction id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Id"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/BudgetExceeded"
+          }
+        }
+      }
+    },
+    "/submit": {
+      "post": {
+        "tags": [
+          "Archive node"
+        ],
+        "summary": "Submit a signed transaction and mine it",
+        "description": "Validates a signed transaction, appends a block immediately and returns its id. Bots submit profile, group and `botText` envelopes here. The transaction must be signed by the account in field 2.",
+        "operationId": "postSubmit",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Transaction"
+              },
+              "examples": {
+                "profile": {
+                  "summary": "Bot profile transaction",
+                  "description": "The data field is base64 of `[\"echo_bot\", \"Echo bot\", true, \"<archive key>\"]`.",
+                  "value": [
+                    "aegis-lab-1",
+                    "put",
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                    "WyJlY2hvX2JvdCIsIkVjaG8gYm90Iix0cnVlLCJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiXQ=",
+                    "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+                  ]
+                },
+                "bot_text": {
+                  "summary": "Bot text envelope",
+                  "description": "The data field is base64 of `[ephemeral_public_hex, sealed_wire]`.",
+                  "value": [
+                    "aegis-lab-1",
+                    "put",
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                    "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                    "eyJ0eXBlIjoiYm90VGV4dCJ9",
+                    "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Mined transaction id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Id"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/BudgetExceeded"
+          }
+        }
+      }
+    },
+    "/ws": {
+      "get": {
+        "tags": [
+          "Archive node"
+        ],
+        "summary": "Open the WebSocket request channel",
+        "description": "Upgrade to WebSocket at `/ws`. Requests are JSON text frames:\n\n```json\n{\"id\": 1, \"path\": \"/info\"}\n{\"id\": 2, \"path\": \"/submit\", \"body\": [\"aegis-lab-1\", \"put\", \"...\"]}\n```\n\nResponses are JSON text frames:\n\n```json\n{\"id\": 1, \"status\": 200, \"data\": {\"height\": 12345}}\n{\"id\": 2, \"status\": 400, \"data\": {\"error\": \"invalid signature\"}}\n```\n\nThe server also sends `{\"event\":\"tip\",\"tip\":\"<hash>\"}` when the chain tip changes. Binary\nframes are rejected. The node refuses WebSocket upgrades that contain an `Origin` header;\nnative clients and bots must omit it. WebSocket reads use the same bandwidth budget as HTTP.\n",
+        "operationId": "openWebSocket",
+        "responses": {
+          "101": {
+            "description": "Switching Protocols. Use JSON text frames after the upgrade."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "200": {
+            "description": "The WebSocket session ended normally."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Hex64": {
+        "type": "string",
+        "description": "64-character lowercase hexadecimal string.",
+        "pattern": "^[a-f0-9]{64}$",
+        "example": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "Hex128": {
+        "type": "string",
+        "description": "128-character lowercase hexadecimal Ed25519 signature.",
+        "pattern": "^[a-f0-9]{128}$",
+        "example": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "BotToken": {
+        "type": "string",
+        "description": "`aegis_` followed by unpadded URL-safe base64 of the bot's 32-byte BIP39 entropy.",
+        "pattern": "^aegis_[A-Za-z0-9_-]{43}$",
+        "example": "aegis_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "Info": {
+        "type": "object",
+        "required": [
+          "network",
+          "blockVersion",
+          "height",
+          "miner",
+          "tip"
+        ],
+        "properties": {
+          "network": {
+            "type": "string",
+            "example": "aegis-lab-1"
+          },
+          "blockVersion": {
+            "type": "integer",
+            "description": "Current free-publication block version.",
+            "example": 2
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 0,
+            "example": 12345
+          },
+          "miner": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Hex64"
+              }
+            ],
+            "description": "Address of the node's local miner."
+          },
+          "rewardAddress": {
+            "type": "string",
+            "nullable": true,
+            "description": "Configured reward address, or null when rewards go to the local miner."
+          },
+          "tip": {
+            "type": "string",
+            "description": "Current tip hash in lowercase hex.",
+            "example": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      },
+      "Header": {
+        "type": "array",
+        "description": "Block header. Positions: `[network, height, parent, txid, topic, miner, nonce, version]`.",
+        "minItems": 8,
+        "maxItems": 8,
+        "items": {},
+        "example": [
+          "aegis-lab-1",
+          1,
+          "0000000000000000000000000000000000000000000000000000000000000000",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          123456,
+          2
+        ]
+      },
+      "Transaction": {
+        "type": "array",
+        "description": "Signed transaction. Positions: `[network, kind, author, ticket, topic, data, signature]`. Bots use `kind = put`; profile, group and bot-text records are free.",
+        "minItems": 7,
+        "maxItems": 7,
+        "items": {},
+        "example": [
+          "aegis-lab-1",
+          "put",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "WyJlY2hvX2JvdCIsIkVjaG8gYm90Iix0cnVlLCJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiXQ=",
+          "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        ]
+      },
+      "Block": {
+        "type": "array",
+        "description": "`[header, transaction]`. An empty mined block uses `[\"1\",\"mine\"]` as its transaction.",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": {},
+        "example": [
+          [
+            "aegis-lab-1",
+            1,
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            123456,
+            2
+          ],
+          [
+            "1",
+            "mine"
+          ]
+        ]
+      },
+      "Id": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Transaction id: SHA-256 of the compact JSON transaction.",
+            "example": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "example": "invalid signature"
+          }
+        }
+      },
+      "GroupMember": {
+        "type": "object",
+        "required": [
+          "account",
+          "archive",
+          "device"
+        ],
+        "description": "One member of a bot chat. Bot chats have exactly two members.",
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/Hex64"
+          },
+          "archive": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Hex64"
+              }
+            ],
+            "description": "X25519 archive public key."
+          },
+          "device": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Hex64"
+              }
+            ],
+            "description": "Issuer device/account address."
+          }
+        }
+      },
+      "BotGroupEvent": {
+        "type": "object",
+        "description": "Signed group record for a bot chat. It is delivered inside a normal archive envelope and has no MLS welcome.",
+        "required": [
+          "type",
+          "bot",
+          "direct",
+          "name",
+          "owner",
+          "gid",
+          "chat",
+          "members",
+          "issuer",
+          "proof"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "group"
+            ]
+          },
+          "bot": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "direct": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "Bot chats are direct two-member chats."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "example": "Echo bot · @echo_bot"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/Hex64"
+          },
+          "gid": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Hex64"
+              }
+            ],
+            "description": "32 random bytes in lowercase hex."
+          },
+          "chat": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Hex64"
+              }
+            ],
+            "description": "`sha256(json([owner, gid]))`."
+          },
+          "members": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "$ref": "#/components/schemas/GroupMember"
+            }
+          },
+          "issuer": {
+            "$ref": "#/components/schemas/Hex64"
+          },
+          "proof": {
+            "$ref": "#/components/schemas/Hex128"
+          },
+          "from": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Hex64"
+              }
+            ],
+            "readOnly": true,
+            "description": "Set by the recipient from the enclosing transaction author; not part of the signed payload."
+          }
+        }
+      },
+      "BotTextEvent": {
+        "type": "object",
+        "description": "Signed text event in a bot chat. It has no `mls` field and is never processed by MLS.",
+        "required": [
+          "type",
+          "bot",
+          "chat",
+          "gid",
+          "body",
+          "event",
+          "device",
+          "issuer",
+          "sentAt",
+          "proof"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "botText"
+            ]
+          },
+          "bot": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "chat": {
+            "$ref": "#/components/schemas/Hex64"
+          },
+          "gid": {
+            "$ref": "#/components/schemas/Hex64"
+          },
+          "body": {
+            "type": "string",
+            "description": "UTF-8 text, at most 4096 bytes.",
+            "maxLength": 4096,
+            "example": "Hello from the bot"
+          },
+          "event": {
+            "type": "string",
+            "description": "Event id, at most 128 characters (normally 32 random bytes in hex).",
+            "maxLength": 128,
+            "example": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          },
+          "device": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Hex64"
+              }
+            ],
+            "description": "Must equal `issuer`."
+          },
+          "issuer": {
+            "$ref": "#/components/schemas/Hex64"
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Optional event id being replied to."
+          },
+          "sentAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds.",
+            "example": 1760000000000
+          },
+          "proof": {
+            "$ref": "#/components/schemas/Hex128"
+          },
+          "from": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Hex64"
+              }
+            ],
+            "readOnly": true,
+            "description": "Set by the recipient from the enclosing transaction author; not part of the signed payload."
+          }
+        }
+      },
+      "ArchiveEnvelope": {
+        "type": "array",
+        "description": "`[ephemeral_public_hex, wire]`. The wire is base64 of `nonce(12) || AES-256-GCM(shared_key, json(event))`.",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": {
+          "type": "string"
+        },
+        "example": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "base64-wire-value"
+        ]
+      },
+      "BotProfile": {
+        "type": "array",
+        "description": "Four-field bot profile JSON: `[username, display_name, true, archive_public_key_hex]`.",
+        "minItems": 4,
+        "maxItems": 4,
+        "items": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        },
+        "example": [
+          "echo_bot",
+          "Echo bot",
+          true,
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      "PublicProfile": {
+        "type": "array",
+        "description": "Legacy two-field profile JSON: `[username, display_name]`.",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": {
+          "type": "string"
+        },
+        "example": [
+          "alice",
+          "Alice"
+        ]
+      },
+      "Message": {
+        "type": "object",
+        "description": "A verified message yielded by `AegisBot.updates()`.",
+        "required": [
+          "chat",
+          "gid",
+          "sender",
+          "text",
+          "event",
+          "sent_at",
+          "members"
+        ],
+        "properties": {
+          "chat": {
+            "$ref": "#/components/schemas/Hex64"
+          },
+          "gid": {
+            "$ref": "#/components/schemas/Hex64"
+          },
+          "sender": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Hex64"
+              }
+            ],
+            "description": "Account address of the sender."
+          },
+          "text": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "sent_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "target": {
+            "type": "string",
+            "nullable": true,
+            "description": "Replied event id, if any."
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupMember"
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Malformed request or rejected transaction.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "WebSocket upgrade rejected, for example because an `Origin` header was present.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "BudgetExceeded": {
+        "description": "The node's bandwidth budget has been exceeded.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    }
+  }
+}
